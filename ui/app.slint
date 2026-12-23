@@ -180,13 +180,13 @@ export component AppWindow inherits Window {
 component TabButton inherits Rectangle {
     width: 80px;
     height: 30px;
-    background: if active { #38383d } else { transparent };
+    background: active ? #38383d : transparent;
     border-radius: 4px;
     align: center;
 
     Text {
         text: label;
-        color: if active { #ffffff } else { #9ca3af };
+        color: active ? #ffffff : #9ca3af;
         font-size: 12px;
     }
 
