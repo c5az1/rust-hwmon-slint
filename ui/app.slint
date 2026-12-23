@@ -1,273 +1,217 @@
-import { VerticalBox, HorizontalBox, ScrollView, LineEdit, Button, ListView, StandardListViewItem, GridColumn, GridRow } from "std-widgets.slint";
+import { ListView, LineEdit } from "std-widgets.slint";
 
-export component AppWindow inherits Window {
-    width: 1100px;
-    height: 700px;
-    background: #1c1c1e;
-    window-title: "Hardware & Process Monitor";
+export struct ProcessItem {
+    pid: int,
+    name: string,
+    cpu: string,
+    ram: string,
+    gpu: string,
+}
 
-    in-out property <string> active_tab: "dashboard";
+component MetricCard inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <string> sub_value;
+    in property <color> accent: #5bc0be;
+    in property <string> spark_path;
 
-    // Dashboard card values
-    in-out property <string> cpu_text: "-- %";
-    in-out property <string> cpu_power_text: "-- W";
-    in-out property <string> cpu_clock_text: "-- GHz";
-    in-out property <string> mem_text: "-- %";
-    in-out property <string> intel_gpu_text: "-- %";
-    in-out property <string> dgpu_text: "-- %";
-    in-out property <string> net_text: "-- MB/s";
-    in-out property <string> disk_text: "-- MB/s";
+    background: #252528;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: #38383d;
+    height: 92px;
 
-    // Sparkline path strings (precomputed in Rust)
-    in-out property <string> cpu_spark_path: "M 0 20 L 100 20";
-    in-out property <string> cpu_power_spark_path: "M 0 20 L 100 20";
-    in-out property <string> cpu_clock_spark_path: "M 0 20 L 100 20";
-    in-out property <string> mem_spark_path: "M 0 20 L 100 20";
-    in-out property <string> intel_gpu_spark_path: "M 0 20 L 100 20";
-    in-out property <string> dgpu_spark_path: "M 0 20 L 100 20";
-    in-out property <string> net_spark_path: "M 0 20 L 100 20";
-    in-out property <string> disk_spark_path: "M 0 20 L 100 20";
+    VerticalLayout {
+        padding: 10px;
+        spacing: 2px;
 
-    // Process table rows (CSV: pid|name|cpu%|mem MB|gpu%|exe)
-    in-out property <string> process_rows: "";
-    in-out property <string> process_filter: "";
+        Text {
+            text: root.label;
+            color: root.accent;
+            font-size: 11px;
+        }
 
-    VerticalBox {
-        padding: 0px;
-        spacing: 0px;
-
-        // ---------- Top navigation bar ----------
-        HorizontalBox {
-            background: #2e2e32;
-            padding: 8px;
-            spacing: 12px;
-
-            Rectangle {
-                background: #252528;
-                border-radius: 6px;
-                width: 44px;
-                height: 32px;
-            }
-
+        HorizontalLayout {
+            spacing: 6px;
             Text {
-                text: "Hardware & Process Monitor";
-                color: #ffffff;
-                font-size: 14px;
-                font-weight: bold;
-                padding-left: 8px;
+                text: root.value;
+                color: root.accent;
+                font-size: 15px;
+                font-weight: 700;
             }
-
-            HorizontalBox {
-                spacing: 4px;
-                align: right;
-
-                TabButton {
-                    label: "Dashboard";
-                    active: root.active_tab == "dashboard";
-                    clicked => { root.active_tab = "dashboard"; }
-                }
-
-                TabButton {
-                    label: "Processes";
-                    active: root.active_tab == "processes";
-                    clicked => { root.active_tab = "processes"; }
-                }
-
-                Button {
-                    text: "End Task";
-                    enabled: false;
-                    width: 80px;
-                    height: 28px;
-                    background: #e06c75;
-                    color: #ffffff;
-                    border-radius: 4px;
-                }
+            Text {
+                text: root.sub_value;
+                color: #9ca3af;
+                font-size: 11px;
+                vertical-alignment: center;
             }
         }
 
-        // ---------- Content area ----------
-        VerticalBox {
-            padding: 12px;
+        Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+
+            Path {
+                width: 100%;
+                height: 100%;
+                viewbox-width: 100;
+                viewbox-height: 30;
+                commands: root.spark_path;
+                stroke: root.accent;
+                stroke-width: 1.5px;
+                fill: root.accent.with-alpha(0.25);
+            }
+        }
+    }
+}
+
+component TabBtn inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+
+    height: 26px;
+    padding-left: 10px;
+    padding-right: 10px;
+    border-radius: 5px;
+    background: root.active ? #38383d : Colors.transparent;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Text {
+            text: root.label;
+            color: root.active ? #ffffff : #9ca3af;
+            font-size: 12px;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Hardware & Process Monitor";
+    width: 440px;
+    height: 520px;
+    background: #1c1c1e;
+
+    in-out property <int> active_tab: 0;
+    in-out property <string> search_query: "";
+
+    in property <string> cpu_text: "0%";
+    in property <string> cpu_spark_path: "";
+    in property <string> cpu_power_text: "N/A";
+    in property <string> cpu_power_spark_path: "";
+    in property <string> cpu_clock_text: "0.00 GHz";
+    in property <string> cpu_clock_spark_path: "";
+    in property <string> mem_text: "0%";
+    in property <string> mem_sub: "";
+    in property <string> mem_spark_path: "";
+    in property <string> intel_gpu_text: "0%";
+    in property <string> intel_gpu_sub: "Intel HD";
+    in property <string> intel_gpu_spark_path: "";
+    in property <string> dgpu_text: "N/A";
+    in property <string> dgpu_sub: "";
+    in property <string> dgpu_spark_path: "";
+    in property <string> net_text: "0.0 MB/s";
+    in property <string> net_spark_path: "";
+    in property <string> disk_text: "N/A";
+    in property <string> disk_spark_path: "";
+
+    in property <[ProcessItem]> processes: [];
+    callback end_task(int);
+    callback search_changed(string);
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+
+        // Header Bar
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: "HWMON";
+                color: #e5e7eb;
+                font-size: 13px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            TabBtn {
+                label: "Sensors";
+                active: root.active_tab == 0;
+                clicked => { root.active_tab = 0; }
+            }
+            TabBtn {
+                label: "Processes";
+                active: root.active_tab == 1;
+                clicked => { root.active_tab = 1; }
+            }
+        }
+
+        // Tab 0: 2-Column Metric Cards
+        if root.active_tab == 0 : VerticalLayout {
             spacing: 10px;
+            HorizontalLayout {
+                spacing: 10px;
+                MetricCard { horizontal-stretch: 1; label: "CPU"; value: root.cpu_text; accent: #5bc0be; spark_path: root.cpu_spark_path; }
+                MetricCard { horizontal-stretch: 1; label: "CPU power"; value: root.cpu_power_text; accent: #d99b52; spark_path: root.cpu_power_spark_path; }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                MetricCard { horizontal-stretch: 1; label: "CPU clock"; value: root.cpu_clock_text; accent: #b57ba6; spark_path: root.cpu_clock_spark_path; }
+                MetricCard { horizontal-stretch: 1; label: "Memory"; value: root.mem_text; sub_value: root.mem_sub; accent: #9ab847; spark_path: root.mem_spark_path; }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                MetricCard { horizontal-stretch: 1; label: "Intel HD GPU"; value: root.intel_gpu_text; sub_value: root.intel_gpu_sub; accent: #4ea8de; spark_path: root.intel_gpu_spark_path; }
+                MetricCard { horizontal-stretch: 1; label: "Discrete GPU"; value: root.dgpu_text; sub_value: root.dgpu_sub; accent: #e06c75; spark_path: root.dgpu_spark_path; }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                MetricCard { horizontal-stretch: 1; label: "Network"; value: root.net_text; accent: #48cae4; spark_path: root.net_spark_path; }
+                MetricCard { horizontal-stretch: 1; label: "Disk"; value: root.disk_text; accent: #e9c46a; spark_path: root.disk_spark_path; }
+            }
+        }
 
-            // Tab 1 — Dashboard Kartu (grid 2 kolom)
-            if root.active_tab == "dashboard" : Grid {
-                column_gap: 10px;
-                row_gap: 10px;
-                columns: [1fr, 1fr];
+        // Tab 1: Virtualized Process List
+        if root.active_tab == 1 : VerticalLayout {
+            spacing: 8px;
+            vertical-stretch: 1;
 
-                MetricCard {
-                    title: "CPU";
-                    accent: #5bc0be;
-                    value: root.cpu_text;
-                    spark_path: root.cpu_spark_path;
-                }
-                MetricCard {
-                    title: "CPU power";
-                    accent: #d99b52;
-                    value: root.cpu_power_text;
-                    spark_path: root.cpu_power_spark_path;
-                }
-                MetricCard {
-                    title: "CPU clock";
-                    accent: #b57ba6;
-                    value: root.cpu_clock_text;
-                    spark_path: root.cpu_clock_spark_path;
-                }
-                MetricCard {
-                    title: "Memory";
-                    accent: #9ab847;
-                    value: root.mem_text;
-                    spark_path: root.mem_spark_path;
-                }
-                MetricCard {
-                    title: "Intel HD GPU";
-                    accent: #4ea8de;
-                    value: root.intel_gpu_text;
-                    spark_path: root.intel_gpu_spark_path;
-                }
-                MetricCard {
-                    title: "Discrete GPU";
-                    accent: #e06c75;
-                    value: root.dgpu_text;
-                    spark_path: root.dgpu_spark_path;
-                }
-                MetricCard {
-                    title: "Network";
-                    accent: #48cae4;
-                    value: root.net_text;
-                    spark_path: root.net_spark_path;
-                }
-                MetricCard {
-                    title: "Disk";
-                    accent: #e9c46a;
-                    value: root.disk_text;
-                    spark_path: root.disk_spark_path;
-                }
+            LineEdit {
+                placeholder-text: "Filter process name...";
+                edited(text) => { root.search_changed(text); }
             }
 
-            // Tab 2 — Processes
-            if root.active_tab == "processes" : VerticalBox {
-                spacing: 8px;
-
-                HorizontalBox {
-                    spacing: 8px;
-
-                    LineEdit {
-                        placeholder_text: "Cari proses...";
-                        text: root.process_filter;
-                        width: 260px;
-                    }
-                }
-
-                ScrollView {
-                    ListView {
-                        padding: 0px;
-                        spacing: 2px;
-
-                        RowPlaceholder {
-                            text: "Memuat daftar proses...";
-                            color: #9ca3af;
+            ListView {
+                vertical-stretch: 1;
+                for proc in root.processes : Rectangle {
+                    height: 30px;
+                    background: #252528;
+                    border-radius: 4px;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 6px;
+                        Text { text: proc.name; color: #e5e7eb; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                        Text { text: proc.cpu; color: #5bc0be; font-size: 11px; width: 45px; vertical-alignment: center; }
+                        Text { text: proc.ram; color: #9ab847; font-size: 11px; width: 55px; vertical-alignment: center; }
+                        Rectangle {
+                            width: 36px;
+                            height: 20px;
+                            background: #7f1d1d;
+                            border-radius: 3px;
+                            Text { text: "End"; color: #fca5a5; font-size: 10px; horizontal-alignment: center; vertical-alignment: center; }
+                            TouchArea { clicked => { root.end_task(proc.pid); } }
                         }
                     }
                 }
             }
         }
     }
-}
-
-// ---------- Komponen Tab ----------
-component TabButton inherits Rectangle {
-    width: 80px;
-    height: 30px;
-    background: active ? #38383d : transparent;
-    border-radius: 4px;
-    align: center;
-
-    Text {
-        text: label;
-        color: active ? #ffffff : #9ca3af;
-        font-size: 12px;
-    }
-
-    property <string> label;
-    property <bool> active: false;
-    callback clicked;
-}
-
-// ---------- Komponen Kartu Metrik dengan Sparkline ----------
-component MetricCard inherits Rectangle {
-    width: 100%;
-    height: 150px;
-    background: #252528;
-    border-width: 1px;
-    border-color: #38383d;
-    border-radius: 6px;
-
-    VerticalBox {
-        padding: 12px;
-        spacing: 6px;
-
-        Text {
-            text: title;
-            color: accent;
-            font-size: 11px;
-        }
-
-        Text {
-            text: value;
-            color: #ffffff;
-            font-size: 15px;
-            font-weight: bold;
-        }
-
-        Rectangle {
-            width: 100%;
-            height: 40px;
-            background: #2a2a2e;
-            border-radius: 4px;
-
-            Path {
-                width: 100%;
-                height: 40px;
-                commands: spark_path;
-                viewbox-width: 100;
-                viewbox-height: 30;
-                stroke: accent;
-                stroke-width: 1.5;
-            }
-
-            Rectangle {
-                width: 100%;
-                height: 40px;
-                background: linear-gradient(90deg, accent, transparent);
-                opacity: 0.35;
-                border-radius: 4px;
-                clip: true;
-            }
-        }
-    }
-
-    property <string> title;
-    property <string> value;
-    property <string> accent;
-    property <string> spark_path: "M 0 20 L 100 20";
-}
-
-// ---------- Placeholder baris proses ----------
-component RowPlaceholder inherits Rectangle {
-    width: 100%;
-    height: 24px;
-    padding-left: 8px;
-    align: left;
-
-    Text {
-        text: text;
-        color: color;
-        font-size: 12px;
-        font-family: "Consolas";
-    }
-
-    property <string> text;
-    property <color> color: #ffffff;
 }

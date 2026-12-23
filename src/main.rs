@@ -1,4 +1,5 @@
 use slint::ModelRc;
+use slint::Model;
 use std::collections::VecDeque;
 use std::sync::mpsc;
 use std::thread;
@@ -92,13 +93,19 @@ fn main() {
                     hist_disk.push_back(disk_total as f32);
                     if hist_disk.len() > HISTORY_LEN { hist_disk.pop_front(); }
 
+                    // Bangun model proses untuk ListView
+                    let processes = build_process_model(&snap.processes);
+
                     let update = UiUpdate {
                         cpu_text: format_cpu(snap.cpu.utilization_pct, snap.cpu.utilization_pct_available),
                         cpu_power_text: format_power(snap.cpu.power_watt),
                         cpu_clock_text: format_clock(snap.cpu.freq_mhz),
-                        mem_text: format_mem(&snap.memory),
+                        mem_text: format_mem_pct(&snap.memory),
+                        mem_sub: format_mem_sub(&snap.memory),
                         intel_gpu_text: format_intel_gpu(&intel_gpu),
+                        intel_gpu_sub: format_intel_gpu_sub(&intel_gpu),
                         dgpu_text: format_dgpu(&dgpu),
+                        dgpu_sub: format_dgpu_sub(&dgpu),
                         net_text: format!("{:.2} MB/s", net_total),
                         disk_text: format!("{:.2} MB/s", disk_total),
                         cpu_spark_path: spark_path(&hist_cpu),
@@ -109,7 +116,7 @@ fn main() {
                         dgpu_spark_path: spark_path(&hist_dgpu),
                         net_spark_path: spark_path(&hist_net),
                         disk_spark_path: spark_path(&hist_disk),
-                        process_rows: format_processes(&snap.processes),
+                        processes,
                     };
                     let _ = tx.send(update);
                 }
@@ -128,12 +135,16 @@ fn main() {
             let ui = ui_handle.clone();
             slint::invoke_from_event_loop(move || {
                 let ui = ui.unwrap();
+
                 ui.set_cpu_text(update.cpu_text.into());
                 ui.set_cpu_power_text(update.cpu_power_text.into());
                 ui.set_cpu_clock_text(update.cpu_clock_text.into());
                 ui.set_mem_text(update.mem_text.into());
+                ui.set_mem_sub(update.mem_sub.into());
                 ui.set_intel_gpu_text(update.intel_gpu_text.into());
+                ui.set_intel_gpu_sub(update.intel_gpu_sub.into());
                 ui.set_dgpu_text(update.dgpu_text.into());
+                ui.set_dgpu_sub(update.dgpu_sub.into());
                 ui.set_net_text(update.net_text.into());
                 ui.set_disk_text(update.disk_text.into());
 
@@ -146,10 +157,28 @@ fn main() {
                 ui.set_net_spark_path(update.net_spark_path.into());
                 ui.set_disk_spark_path(update.disk_spark_path.into());
 
-                ui.set_process_rows(update.process_rows.into());
+                ui.set_processes(update.processes.clone());
             }).unwrap();
         }
     });
+
+    // Callback End Task dari UI
+    {
+        let ui = ui.as_weak();
+        ui.on_end_task(move |pid: i32| {
+            if let Err(e) = crate::engine::sampler::end_task(pid as u32) {
+                tracing::warn!("End task gagal untuk PID {}: {}", pid, e);
+            }
+            let _ = ui.unwrap();
+        });
+    }
+
+    // Callback search dari UI (hanya simpan query, filtering dapat ditambahkan nanti)
+    {
+        ui.on_search_changed(move |query: slint::SharedString| {
+            tracing::debug!("Search query: {}", query);
+        });
+    }
 
     ui.run().unwrap();
 }
@@ -160,8 +189,11 @@ struct UiUpdate {
     cpu_power_text: String,
     cpu_clock_text: String,
     mem_text: String,
+    mem_sub: String,
     intel_gpu_text: String,
+    intel_gpu_sub: String,
     dgpu_text: String,
+    dgpu_sub: String,
     net_text: String,
     disk_text: String,
     cpu_spark_path: String,
@@ -172,7 +204,7 @@ struct UiUpdate {
     dgpu_spark_path: String,
     net_spark_path: String,
     disk_spark_path: String,
-    process_rows: String,
+    processes: slint::ModelRc<ProcessItem>,
 }
 
 // ---------- Format helpers ----------
@@ -189,12 +221,18 @@ fn format_clock(mhz: f32) -> String {
     if mhz > 0.0 { format!("{:.2} GHz", mhz / 1000.0) } else { "-- GHz".to_string() }
 }
 
-fn format_mem(mem: &crate::model::MemoryInfo) -> String {
+fn format_mem_pct(mem: &crate::model::MemoryInfo) -> String {
     if mem.total_bytes > 0 {
         let pct = mem.used_pct().unwrap_or(0.0);
+        format!("{:.1}%", pct)
+    } else { "N/A".to_string() }
+}
+
+fn format_mem_sub(mem: &crate::model::MemoryInfo) -> String {
+    if mem.total_bytes > 0 {
         let used_gb = mem.used_bytes as f64 / (1024.0_f64.powi(3));
         let total_gb = mem.total_bytes as f64 / (1024.0_f64.powi(3));
-        format!("{:.1}% ({:.1}/{:.1} GB)", pct, used_gb, total_gb)
+        format!("{:.1}/{:.1} GB", used_gb, total_gb)
     } else { "N/A".to_string() }
 }
 
@@ -204,6 +242,10 @@ fn format_intel_gpu(g: &Option<crate::model::GpuInfo>) -> String {
         Some(_) => "N/A".to_string(),
         None => "N/A".to_string(),
     }
+}
+
+fn format_intel_gpu_sub(_g: &Option<crate::model::GpuInfo>) -> String {
+    "Intel HD".to_string()
 }
 
 fn format_dgpu(g: &Option<crate::model::GpuInfo>) -> String {
@@ -217,38 +259,48 @@ fn format_dgpu(g: &Option<crate::model::GpuInfo>) -> String {
     }
 }
 
+fn format_dgpu_sub(_g: &Option<crate::model::GpuInfo>) -> String {
+    String::new()
+}
+
 /// Buat SVG path untuk sparkline dari buffer riwayat.
-/// Path: M x0 y0 L x1 y1 L x2 y2 ... (skala 0..100 px lebar, 0..20 px tinggi)
+/// Path: M x0 y0 L x1 y1 L x2 y2 ... (skala 0..100 px lebar, 0..30 px tinggi)
 fn spark_path<T: Copy + Into<f32>>(hist: &VecDeque<T>) -> String {
     let n = hist.len();
     if n < 2 {
-        return "M 0 20 L 100 20".to_string();
+        return "M 0 15 L 100 15".to_string();
     }
-    // Normalisasi nilai ke 0..1 untuk skala vertikal
+    // Normalisasi nilai ke 0..1 untuk skala vertikal (viewbox-height = 30)
     let vals: Vec<f32> = hist.iter().map(|v| (*v).into()).collect();
     let max_val = vals.iter().cloned().fold(0.0f32, f32::max);
-    let scale = if max_val > 0.0 { 20.0 / max_val } else { 1.0 };
+    let scale = if max_val > 0.0 { 25.0 / max_val } else { 1.0 };
     let step = 100.0 / (n - 1) as f32;
 
-    let mut path = format!("M 0 {}", 20.0 - vals[0] * scale);
+    let mut path = format!("M 0 {}", 15.0 - vals[0] * scale);
     for i in 1..n {
         let x = i as f32 * step;
-        let y = 20.0 - vals[i] * scale;
+        let y = 15.0 - vals[i] * scale;
         path.push_str(&format!(" L {} {}", x, y));
     }
     path
 }
 
-fn format_processes(procs: &[crate::model::ProcessEntry]) -> String {
-    let mut rows = Vec::new();
+/// Bangun ModelRc<ProcessItem> dari daftar proses snapshot.
+/// ProcessItem adalah tipe yang dihasilkan oleh Slint dari `export struct ProcessItem` di ui/app.slint.
+fn build_process_model(procs: &[crate::model::ProcessEntry]) -> slint::ModelRc<ProcessItem> {
+    let mut items: Vec<ProcessItem> = Vec::new();
     for p in procs.iter().take(200) {
         let cpu = p.cpu_pct.map_or_else(|| "N/A".to_string(), |c| format!("{:.1}", c));
         let mem_mb = p.mem_bytes as f64 / (1024.0 * 1024.0);
+        let ram = format!("{:.1} MB", mem_mb);
         let gpu = p.gpu_util_pct.map_or_else(|| "N/A".to_string(), |g| format!("{:.1}", g));
-        rows.push(format!(
-            "{}|{}|{}%|{:.1} MB|{}%|{}",
-            p.pid, p.display, cpu, mem_mb, gpu, p.name
-        ));
+        items.push(ProcessItem {
+            pid: p.pid as i32,
+            name: p.display.clone().into(),
+            cpu: cpu.into(),
+            ram: ram.into(),
+            gpu: gpu.into(),
+        });
     }
-    rows.join("|")
+    slint::ModelRc::from(items)
 }
