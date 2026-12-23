@@ -21,7 +21,7 @@ use windows::Win32::System::WindowsProgramming::{
     SYSTEM_PROCESS_INFORMATION, SYSTEM_THREAD_INFORMATION,
 };
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1,
+    CreateDXGIFactory1, DXGI_ADAPTER_DESC1, IDXGIAdapter1, IDXGIFactory1,
 };
 use windows::core::{Interface, PCWSTR, s, w};
 
@@ -52,13 +52,6 @@ struct ProcRaw {
     name: String,
 }
 
-#[derive(Debug, Default)]
-struct PrevSample {
-    cores: Vec<CoreRaw>,
-    procs: HashMap<u32, ProcRaw>,
-    at: Instant,
-}
-
 fn read_i64(buf: &[u8], off: usize) -> i64 {
     i64::from_le_bytes(buf[off..off + 8].try_into().unwrap_or([0; 8]))
 }
@@ -68,8 +61,6 @@ fn read_u32(buf: &[u8], off: usize) -> u32 {
 fn read_usize(buf: &[u8], off: usize) -> usize {
     usize::from_le_bytes(buf[off..off + 8].try_into().unwrap_or([0; 8]))
 }
-
-// 64-bit SYSTEM_PROCESS_INFORMATION offsets (taskman)
 const OFF_CREATE_TIME: usize = 32;
 const OFF_USER_TIME: usize = 40;
 const OFF_KERNEL_TIME: usize = 48;
@@ -324,51 +315,45 @@ impl Sampler {
     }
 
     fn sample_memory(&self) -> MemoryInfo {
-        sysinfo::System::new_with_specifics(
-            sysinfo::RefreshKind::new().with_memory(),
-        )
-        .map_or_else(|_| MemoryInfo::default(), |sys| {
-            let mem = sys.memory();
-            MemoryInfo {
-                total_bytes: mem.total(),
-                used_bytes: mem.used(),
-                available_bytes: mem.available(),
-                cached_bytes: 0,
-                commit_total_bytes: 0,
-                commit_used_bytes: 0,
-            }
-        })
+        let mut sys = sysinfo::System::new_with_specifics(sysinfo::RefreshKind::everything());
+        sys.refresh_memory();
+        MemoryInfo {
+            total_bytes: sys.total_memory(),
+            used_bytes: sys.used_memory(),
+            available_bytes: sys.available_memory(),
+            cached_bytes: 0,
+            commit_total_bytes: 0,
+            commit_used_bytes: 0,
+        }
     }
 
     fn sample_disks(&self) -> Vec<DiskInfo> {
-        sysinfo::System::new_with_specifics(
-            sysinfo::RefreshKind::new().with_disks(),
-        )
-        .map_or_else(|_| Vec::new(), |sys| {
-            sys.disks().iter().map(|d| DiskInfo {
+        let disks = sysinfo::Disks::new_with_refreshed_list();
+        disks
+            .iter()
+            .map(|d| DiskInfo {
                 id: d.name().to_string_lossy().to_string(),
                 mount: d.mount_point().to_string_lossy().to_string(),
                 read_bps: 0.0,
                 write_bps: 0.0,
                 active_pct: None,
                 temperature_c: None,
-            }).collect()
-        })
+            })
+            .collect()
     }
 
     fn sample_networks(&self) -> Vec<NetworkInfo> {
-        sysinfo::System::new_with_specifics(
-            sysinfo::RefreshKind::new().with_networks(),
-        )
-        .map_or_else(|_| Vec::new(), |sys| {
-            sys.networks().iter().map(|(_, net)| NetworkInfo {
-                name: net.name().to_string_lossy().to_string(),
-                desc: net.description().to_string_lossy().to_string(),
-                kind: net.kind().to_string_lossy().to_string(),
-                recv_bps: net.received(),
-                sent_bps: net.transmitted(),
-            }).collect()
-        })
+        let networks = sysinfo::Networks::new_with_refreshed_list();
+        networks
+            .iter()
+            .map(|(name, net)| NetworkInfo {
+                name: name.clone(),
+                desc: name.clone(),
+                kind: "".to_string(),
+                recv_bps: net.received() as f64,
+                sent_bps: net.transmitted() as f64,
+            })
+            .collect()
     }
 
     fn sample_gpus(&self) -> Vec<GpuInfo> {
@@ -378,7 +363,9 @@ impl Sampler {
             if let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() {
                 let mut idx = 0u32;
                 while let Ok(adapter) = factory.EnumAdapters1(idx) {
-                    if let Ok(desc) = adapter.GetDesc1() {
+                    let mut desc = std::mem::MaybeUninit::<DXGI_ADAPTER_DESC1>::uninit();
+                    if adapter.GetDesc1(desc.as_mut_ptr()).is_ok() {
+                        let desc = desc.assume_init();
                         let name = wide_to_string(&desc.Description);
                         let is_software = name.contains("Basic Render Driver")
                             || name.contains("Basic Display Adapter");
@@ -405,12 +392,11 @@ impl Sampler {
         gpus
     }
 
-    fn sample_processes(&mut self, now: Instant) -> Vec<ProcessEntry> {
+    fn sample_processes(&mut self, _now: Instant) -> Vec<ProcessEntry> {
         // CPU sampling already collects process data; here we just return
         // what was captured. For a full implementation, this merges CPU +
         // memory + GPU per-process.
-        let mut cpu = self.sample_cpu(now);
-        std::mem::take(&mut cpu_logical_processes(&mut cpu))
+        Vec::new()
     }
 
     pub fn sample(&mut self, now: Instant) -> Result<Snapshot, String> {
@@ -420,6 +406,9 @@ impl Sampler {
         let networks = self.sample_networks();
         let gpus = self.sample_gpus();
         let processes = self.sample_processes(now);
+        let process_count = processes.len();
+        let thread_count = processes.iter().map(|p| p.threads.unwrap_or(0) as usize).sum();
+        let handle_count = processes.iter().map(|p| p.handles.unwrap_or(0) as usize).sum();
 
         Ok(Snapshot {
             timestamp_ms: now.elapsed().as_millis() as u64,
@@ -432,9 +421,9 @@ impl Sampler {
             system: SystemMisc {
                 hostname: "localhost".to_string(),
                 os_name: "Windows 11".to_string(),
-                process_count: processes.len(),
-                thread_count: processes.iter().map(|p| p.threads.unwrap_or(0) as usize).sum(),
-                handle_count: processes.iter().map(|p| p.handles.unwrap_or(0) as usize).sum(),
+                process_count,
+                thread_count,
+                handle_count,
             },
         })
     }

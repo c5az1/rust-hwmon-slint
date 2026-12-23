@@ -15,6 +15,7 @@ pub struct Snapshot {
 pub struct CpuInfo {
     pub brand: String,
     pub utilization_pct: f32,
+    pub utilization_pct_available: bool,
     pub per_core_pct: Vec<f32>,
     pub freq_mhz: f32,
     pub freq_base_mhz: f32,

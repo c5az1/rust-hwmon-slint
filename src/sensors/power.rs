@@ -2,15 +2,12 @@
 //! Menggunakan IOCTL_EMI_GET_MEASUREMENT di user-mode, tanpa driver tambahan.
 //! Jika EMI tidak tersedia, mengembalikan None (tampilkan "N/A" di UI).
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, GENERIC_READ, GENERIC_WRITE};
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, DeviceIoControl, GENERIC_READ, GENERIC_WRITE, OPEN_EXISTING,
-    FILE_SHARE_READ, FILE_SHARE_WRITE,
+    CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, OPEN_EXISTING, FILE_SHARE_READ, FILE_SHARE_WRITE,
 };
-use windows::Win32::Devices::Properties::{
-    DEVPROP_TYPE, DEVPROP_TYPEMOD, DEVPROPBLOB,
-};
-use windows::core::PCWSTR;
+use windows::Win32::System::IO::DeviceIoControl;
+use windows::core::{w, PCWSTR};
 
 // IOCTL untuk Energy Meter Interface (Intel)
 // Nilai ini sesuai definisi Windows EMI IOCTL.
@@ -34,11 +31,11 @@ pub fn read_cpu_power_watt() -> Option<f32> {
     unsafe {
         let handle = CreateFileW(
             device_path,
-            GENERIC_READ | GENERIC_WRITE,
+            GENERIC_READ.0 | GENERIC_WRITE.0,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             None,
             OPEN_EXISTING,
-            0,
+            FILE_FLAGS_AND_ATTRIBUTES(0),
             None,
         );
         if handle.is_err() || handle.as_ref().map_or(true, |h| h.is_invalid()) {

@@ -2,6 +2,7 @@
 //! Suhu, daya, dan clock per adapter.
 
 use nvml_wrapper::{Nvml, Device};
+use windows::core::w;
 use crate::model::GpuInfo;
 
 /// Baca semua sensor GPU yang tersedia.
@@ -13,9 +14,9 @@ pub fn read_all_gpu_sensors() -> Vec<crate::sensors::GpuSensor> {
         if let Ok(devices) = nvml.device_count() {
             for i in 0..devices {
                 if let Ok(device) = nvml.device_by_index(i) {
-                    let temp = device.temperature(nvml_wrapper::enum::TemperatureSensor::Gpu).ok().map(|t| t as f32);
+                    let temp = device.temperature(nvml_wrapper::enum_wrappers::device::TemperatureSensor::Gpu).ok().map(|t| t as f32);
                     let power = device.power_usage().ok().map(|p| p as f32 / 1000.0); // mW -> W
-                    let clock = device.clock_info(nvml_wrapper::enum::Clock::Graphics).ok().map(|c| c as f32);
+                    let clock = device.clock_info(nvml_wrapper::enum_wrappers::device::Clock::Graphics).ok().map(|c| c as f32);
                     sensors.push(crate::sensors::GpuSensor {
                         gpu_id: i as usize,
                         temperature_c: temp,
@@ -29,7 +30,6 @@ pub fn read_all_gpu_sensors() -> Vec<crate::sensors::GpuSensor> {
 
     // 2. Fallback untuk Intel/AMD via D3DKMT (temperature dari KMTQAITYPE_ADAPTERPERFDATA)
     // Ini dilakukan di engine sampler (dxgi + d3dkmt); di sini kita tambahkan placeholder
-    #![allow(unused_variables)]
 
     sensors
 }

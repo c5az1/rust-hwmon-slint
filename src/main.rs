@@ -13,7 +13,6 @@ mod model;
 
 use crate::engine::{Engine, SystemCollector};
 use crate::engine::sampler::Sampler;
-use crate::sensors::{self, SensorReadings};
 use crate::model::Snapshot;
 
 const HISTORY_LEN: usize = 60; // 60 sampel × 2 detik = 2 menit riwayat
@@ -69,13 +68,13 @@ fn main() {
                     if hist_mem.len() > HISTORY_LEN { hist_mem.pop_front(); }
 
                     let intel_gpu = snap.gpus.iter()
-                        .find(|g| !g.is_discrete).or_else(|| snap.gpus.first().cloned());
+                        .find(|g| !g.is_discrete).cloned().or_else(|| snap.gpus.first().cloned());
                     let intel_val = intel_gpu.as_ref().map_or(0.0, |g| g.util_pct);
                     hist_intel_gpu.push_back(intel_val);
                     if hist_intel_gpu.len() > HISTORY_LEN { hist_intel_gpu.pop_front(); }
 
                     let dgpu = snap.gpus.iter()
-                        .find(|g| g.is_discrete && g.id > 0)
+                        .find(|g| g.is_discrete && g.id > 0).cloned()
                         .or_else(|| snap.gpus.iter().nth(1).cloned());
                     let dgpu_val = dgpu.as_ref().map_or(0.0, |g| g.util_pct);
                     hist_dgpu.push_back(dgpu_val);
@@ -94,7 +93,7 @@ fn main() {
                     if hist_disk.len() > HISTORY_LEN { hist_disk.pop_front(); }
 
                     // Bangun model proses untuk ListView
-                    let processes = build_process_model(&snap.processes);
+                    let processes = snap.processes.clone();
 
                     let update = UiUpdate {
                         cpu_text: format_cpu(snap.cpu.utilization_pct, snap.cpu.utilization_pct_available),
@@ -157,19 +156,19 @@ fn main() {
                 ui.set_net_spark_path(update.net_spark_path.into());
                 ui.set_disk_spark_path(update.disk_spark_path.into());
 
-                ui.set_processes(update.processes.clone());
+                ui.set_processes(build_process_model(&update.processes));
             }).unwrap();
         }
     });
 
     // Callback End Task dari UI
     {
-        let ui = ui.as_weak();
+        let ui_weak = ui.as_weak();
         ui.on_end_task(move |pid: i32| {
             if let Err(e) = crate::engine::sampler::end_task(pid as u32) {
                 tracing::warn!("End task gagal untuk PID {}: {}", pid, e);
             }
-            let _ = ui.unwrap();
+            let _ = ui_weak.unwrap();
         });
     }
 
@@ -204,7 +203,7 @@ struct UiUpdate {
     dgpu_spark_path: String,
     net_spark_path: String,
     disk_spark_path: String,
-    processes: slint::ModelRc<ProcessItem>,
+    processes: Vec<crate::model::ProcessEntry>,
 }
 
 // ---------- Format helpers ----------
@@ -302,5 +301,5 @@ fn build_process_model(procs: &[crate::model::ProcessEntry]) -> slint::ModelRc<P
             gpu: gpu.into(),
         });
     }
-    slint::ModelRc::from(items)
+    slint::ModelRc::from(items.as_slice())
 }

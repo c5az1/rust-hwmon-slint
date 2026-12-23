@@ -2,10 +2,12 @@
 //! dan fallback suhu CPU via ACPI WMI (MSAcpi_ThermalZoneTemperature).
 //! Error handling aman: tampilkan None jika tidak tersedia.
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, GENERIC_READ};
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, DeviceIoControl, GENERIC_READ, OPEN_EXISTING, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, GetLogicalDrives, OPEN_EXISTING, FILE_SHARE_READ,
+    FILE_SHARE_WRITE,
 };
+use windows::Win32::System::IO::DeviceIoControl;
 use windows::core::PCWSTR;
 
 const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x002D1400;
@@ -32,7 +34,7 @@ pub fn read_disk_temperatures() -> Vec<crate::sensors::DiskTemp> {
 
     // Enumerate drives C:, D:, dll via GetLogicalDrives
     unsafe {
-        let mask = windows::Win32::System::SystemInformation::GetLogicalDrives();
+        let mask = GetLogicalDrives();
         for letter in 0..26u32 {
             if mask & (1 << letter) == 0 { continue; }
             let drive = format!("{}:\\", b'A' as u8 + letter as u8);
@@ -40,11 +42,11 @@ pub fn read_disk_temperatures() -> Vec<crate::sensors::DiskTemp> {
 
             let handle = CreateFileW(
                 PCWSTR::from_raw(wide.as_ptr()),
-                GENERIC_READ,
+                GENERIC_READ.0 as u32,
                 FILE_SHARE_READ | FILE_SHARE_WRITE,
                 None,
                 OPEN_EXISTING,
-                0,
+                FILE_FLAGS_AND_ATTRIBUTES(0),
                 None,
             );
             if handle.is_err() || handle.as_ref().map_or(true, |h| h.is_invalid()) {
