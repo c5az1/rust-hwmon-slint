@@ -1,0 +1,289 @@
+import { VerticalBox, HorizontalBox, ScrollView, LineEdit, Button, ListView, StandardListViewItem, GridColumn, GridRow } from "std-widgets.slint";
+
+export component AppWindow inherits Window {
+    width: 1100px;
+    height: 700px;
+    background: #1c1c1e;
+    window-title: "Hardware & Process Monitor";
+
+    property <string> active_tab: "dashboard";
+
+    // Dashboard card values
+    property <string> cpu_text: "-- %";
+    property <string> cpu_power_text: "-- W";
+    property <string> cpu_clock_text: "-- GHz";
+    property <string> mem_text: "-- %";
+    property <string> intel_gpu_text: "-- %";
+    property <string> dgpu_text: "-- %";
+    property <string> net_text: "-- MB/s";
+    property <string> disk_text: "-- MB/s";
+
+    // Sparkline path strings (precomputed in Rust)
+    property <string> cpu_spark_path: "M 0 20 L 100 20";
+    property <string> cpu_power_spark_path: "M 0 20 L 100 20";
+    property <string> cpu_clock_spark_path: "M 0 20 L 100 20";
+    property <string> mem_spark_path: "M 0 20 L 100 20";
+    property <string> intel_gpu_spark_path: "M 0 20 L 100 20";
+    property <string> dgpu_spark_path: "M 0 20 L 100 20";
+    property <string> net_spark_path: "M 0 20 L 100 20";
+    property <string> disk_spark_path: "M 0 20 L 100 20";
+
+    // Process table rows (CSV: pid|name|cpu%|mem MB|gpu%|exe)
+    property <string> process_rows: "";
+    property <string> process_filter: "";
+
+    VerticalBox {
+        padding: 0px;
+        spacing: 0px;
+
+        // ---------- Top navigation bar ----------
+        HorizontalBox {
+            background: #2e2e32;
+            padding: 8px;
+            spacing: 12px;
+
+            Rectangle {
+                background: #252528;
+                border-radius: 6px;
+                width: 44px;
+                height: 32px;
+            }
+
+            Text {
+                text: "Hardware & Process Monitor";
+                color: #ffffff;
+                font-size: 14px;
+                font-weight: bold;
+                padding-left: 8px;
+            }
+
+            HorizontalBox {
+                spacing: 4px;
+                align: right;
+
+                TabButton {
+                    label: "Dashboard";
+                    active: active_tab == "dashboard";
+                    clicked => { active_tab = "dashboard"; }
+                }
+
+                TabButton {
+                    label: "Processes";
+                    active: active_tab == "processes";
+                    clicked => { active_tab = "processes"; }
+                }
+
+                Button {
+                    text: "End Task";
+                    enabled: false;
+                    width: 80px;
+                    height: 28px;
+                    background: #e06c75;
+                    color: #ffffff;
+                    border-radius: 4px;
+                }
+            }
+        }
+
+        // ---------- Content area ----------
+        VerticalBox {
+            padding: 12px;
+            spacing: 10px;
+
+            // Tab 1 — Dashboard Kartu (grid 2 kolom)
+            ShowIf {
+                condition: active_tab == "dashboard";
+
+                Grid {
+                    column_gap: 10px;
+                    row_gap: 10px;
+                    columns: [1fr, 1fr];
+
+                    MetricCard {
+                        title: "CPU";
+                        accent: #5bc0be;
+                        value: bind cpu_text;
+                        spark_path: bind cpu_spark_path;
+                    }
+                    MetricCard {
+                        title: "CPU power";
+                        accent: #d99b52;
+                        value: bind cpu_power_text;
+                        spark_path: bind cpu_power_spark_path;
+                    }
+                    MetricCard {
+                        title: "CPU clock";
+                        accent: #b57ba6;
+                        value: bind cpu_clock_text;
+                        spark_path: bind cpu_clock_spark_path;
+                    }
+                    MetricCard {
+                        title: "Memory";
+                        accent: #9ab847;
+                        value: bind mem_text;
+                        spark_path: bind mem_spark_path;
+                    }
+                    MetricCard {
+                        title: "Intel HD GPU";
+                        accent: #4ea8de;
+                        value: bind intel_gpu_text;
+                        spark_path: bind intel_gpu_spark_path;
+                    }
+                    MetricCard {
+                        title: "Discrete GPU";
+                        accent: #e06c75;
+                        value: bind dgpu_text;
+                        spark_path: bind dgpu_spark_path;
+                    }
+                    MetricCard {
+                        title: "Network";
+                        accent: #48cae4;
+                        value: bind net_text;
+                        spark_path: bind net_spark_path;
+                    }
+                    MetricCard {
+                        title: "Disk";
+                        accent: #e9c46a;
+                        value: bind disk_text;
+                        spark_path: bind disk_spark_path;
+                    }
+                }
+            }
+
+            // Tab 2 — Processes
+            ShowIf {
+                condition: active_tab == "processes";
+
+                VerticalBox {
+                    spacing: 8px;
+
+                    HorizontalBox {
+                        spacing: 8px;
+
+                        LineEdit {
+                            placeholder_text: "Cari proses...";
+                            text: bind process_filter;
+                            width: 260px;
+                        }
+                    }
+
+                    ScrollView {
+                        ListView {
+                            padding: 0px;
+                            spacing: 2px;
+
+                            // Baris diisi oleh Rust melalui set_process_rows
+                            RowPlaceholder {
+                                text: "Memuat daftar proses...";
+                                color: #9ca3af;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------- Komponen Tab ----------
+component TabButton inherits Rectangle {
+    width: 80px;
+    height: 30px;
+    background: if active { #38383d } else { transparent };
+    border-radius: 4px;
+    align: center;
+
+    Text {
+        text: label;
+        color: if active { #ffffff } else { #9ca3af };
+        font-size: 12px;
+    }
+
+    property <string> label;
+    property <bool> active: false;
+    callback clicked;
+}
+
+// ---------- Komponen Kartu Metrik dengan Sparkline ----------
+component MetricCard inherits Rectangle {
+    width: 100%;
+    height: 150px;
+    background: #252528;
+    border: 1px solid #38383d;
+    border-radius: 6px;
+
+    VerticalBox {
+        padding: 12px;
+        spacing: 6px;
+
+        Text {
+            text: title;
+            color: accent;
+            font-size: 11px;
+        }
+
+        Text {
+            text: value;
+            color: #ffffff;
+            font-size: 15px;
+            font-weight: bold;
+        }
+
+        Rectangle {
+            width: 100%;
+            height: 40px;
+            background: #2a2a2e;
+            border-radius: 4px;
+
+            Path {
+                width: 100%;
+                height: 40px;
+                stroke: accent;
+                stroke-width: 1.5;
+                data: bind spark_path;
+            }
+
+            Rectangle {
+                width: 100%;
+                height: 40px;
+                background: linear-gradient(90deg, accent, transparent);
+                opacity: 0.35;
+                border-radius: 4px;
+                clip: true;
+            }
+        }
+    }
+
+    property <string> title;
+    property <string> value;
+    property <string> accent;
+    property <string> spark_path: "M 0 20 L 100 20";
+}
+
+// ---------- Komponen Kondisional ShowIf ----------
+component ShowIf inherits Rectangle {
+    property <bool> condition: false;
+
+    inlined <children>;
+    width: 100%;
+    height: bind if condition { 100% } else { 0px };
+    visible: condition;
+}
+
+// ---------- Placeholder baris proses ----------
+component RowPlaceholder inherits Rectangle {
+    width: 100%;
+    height: 24px;
+    padding-left: 8px;
+    align: left;
+
+    Text {
+        text: text;
+        color: color;
+        font-size: 12px;
+        font-family: "Consolas";
+    }
+
+    property <string> text;
+    property <color> color: #ffffff;
+}

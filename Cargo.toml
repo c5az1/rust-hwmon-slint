@@ -1,0 +1,60 @@
+[package]
+name = "hwmon-slint"
+version = "0.2.0"
+edition = "2021"
+
+[dependencies]
+# Slint UI: murni software renderer (CPU), tanpa backend GPU / memori driver.
+slint = { version = "1.15", default-features = false, features = [
+    "backend-winit",
+    "renderer-software",
+    "compat-1-2",
+    "std",
+] }
+# Native Windows API (NT kernel, PDH, DXGI, D3DKMT, storage IOCTL, WMI).
+windows = { version = "0.52", features = [
+    "Win32_Foundation",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_Etw",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
+    "Win32_System_Memory",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_Storage_FileSystem",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D12",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Wdk_Foundation",
+    "Wdk_System_SystemInformation",
+    "Wdk_System_Threading",
+] }
+
+# NVIDIA GPU monitoring via NVML (discrete GPU suhu/daya/clock).
+nvml-wrapper = "0.9"
+
+# sysinfo untuk RAM/disk/jaringan ringan (user-mode, tanpa driver).
+sysinfo = "0.30"
+
+# Serialisasi snapshot data.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Logging ringan.
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[build-dependencies]
+slint-build = "1.15"
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
